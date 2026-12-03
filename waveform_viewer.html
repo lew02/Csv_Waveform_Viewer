@@ -1,0 +1,1355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信号波形查看器</title>
+<style>
+:root{
+  color-scheme: light;
+  --surface-1:#fcfcfb; --plane:#f9f9f7;
+  --ink-1:#0b0b0b; --ink-2:#52514e; --muted:#898781;
+  --grid:#e1e0d9; --axis:#c3c2b7; --border:rgba(11,11,11,.10);
+  --wave:#2a78d6; --wave-fill:rgba(42,120,214,.14);
+  --wave-a:#1baf7a; --wave-a-fill:rgba(27,175,122,.13);
+  --wave-b:#e0761f; --wave-b-fill:rgba(224,118,31,.13);
+  --mk-a:#d03b3b; --mk-b:#eda100; --hover:#898781;
+  --hi:rgba(42,120,214,.08); --band:rgba(137,135,129,.16);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --surface-1:#1a1a19; --plane:#0d0d0d;
+    --ink-1:#ffffff; --ink-2:#c3c2b7; --muted:#898781;
+    --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.10);
+    --wave:#3987e5; --wave-fill:rgba(57,135,229,.18);
+    --wave-a:#199e70; --wave-a-fill:rgba(25,158,112,.16);
+    --wave-b:#f0902f; --wave-b-fill:rgba(240,144,47,.16);
+    --mk-a:#d03b3b; --mk-b:#fab219;
+    --hi:rgba(57,135,229,.10); --band:rgba(137,135,129,.20);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --surface-1:#1a1a19; --plane:#0d0d0d;
+  --ink-1:#ffffff; --ink-2:#c3c2b7; --muted:#898781;
+  --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.10);
+  --wave:#3987e5; --wave-fill:rgba(57,135,229,.18);
+  --wave-a:#199e70; --wave-a-fill:rgba(25,158,112,.16);
+  --wave-b:#f0902f; --wave-b-fill:rgba(240,144,47,.16);
+  --mk-a:#d03b3b; --mk-b:#fab219;
+  --hi:rgba(57,135,229,.10); --band:rgba(137,135,129,.20);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--plane); color:var(--ink-1);
+  font:13px/1.4 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  display:flex; flex-direction:column; overflow:hidden;
+}
+/* ---------- toolbar ---------- */
+#bar{
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  padding:8px 10px; background:var(--surface-1);
+  border-bottom:1px solid var(--border); flex:none;
+}
+#bar .sp{flex:1}
+button,label.btn,select,input[type=text],input[type=number]{
+  font:inherit; color:var(--ink-1); background:var(--surface-1);
+  border:1px solid var(--axis); border-radius:6px; padding:4px 9px;
+}
+button,label.btn{cursor:pointer; user-select:none}
+button:hover,label.btn:hover{background:var(--hi)}
+button:disabled{opacity:.45; cursor:default}
+input[type=text]{min-width:118px; flex:0 1 200px}
+input[type=file]{display:none}
+.grp{display:flex; align-items:center; gap:6px; color:var(--ink-2)}
+.grp input[type=range]{width:78px; accent-color:var(--wave)}
+.chk{display:flex; align-items:center; gap:4px; color:var(--ink-2); cursor:pointer; user-select:none}
+h1{font-size:13px; font-weight:600; margin:0 6px 0 0; white-space:nowrap}
+#fname{color:var(--muted); max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#fnameB{color:var(--wave-b); max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+/* 对比相关的入口：没加载主表不能开对比表，没开对比表不显示移除/差异筛选 */
+body:not(.loaded) #fileBBtn{opacity:.45; pointer-events:none}
+body:not(.cmp) #cmpX, body:not(.cmp) #fnameB,
+body:not(.cmp) #diffChk, body:not(.cmp) #alignGrp, body:not(.cmp) #tolGrp{display:none}
+#anchor{max-width:190px; padding:3px 4px}
+#tolT,#tolV,#tolJ{width:56px; padding:4px 4px}
+#alignOff{color:var(--wave-b); font-variant-numeric:tabular-nums}
+/* ---------- main ---------- */
+#main{flex:1; display:flex; min-height:0; background:var(--surface-1)}
+#empty{
+  flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:10px; color:var(--muted); text-align:center; padding:24px;
+}
+#empty b{color:var(--ink-1); font-size:15px}
+#empty code{background:var(--plane); border:1px solid var(--border); border-radius:4px; padding:1px 5px}
+#view{flex:1; display:none; flex-direction:column; min-height:0; min-width:0}
+#head{display:flex; flex:none; border-bottom:1px solid var(--border); background:var(--surface-1)}
+#headL{
+  flex:none; display:flex; align-items:flex-end; justify-content:space-between;
+  gap:6px; padding:0 8px 4px; color:var(--muted); font-size:11px; overflow:hidden;
+}
+#ruWrap{flex:1; min-width:0; position:relative}
+#body{flex:1; display:flex; min-height:0; overflow:hidden}
+#names{
+  flex:none; overflow:hidden; position:relative;
+  border-right:1px solid var(--border); background:var(--surface-1);
+}
+#namesIn{position:absolute; top:0; left:0; right:0; will-change:transform}
+.row{
+  display:flex; align-items:center; gap:7px; padding:0 8px;
+  border-bottom:1px solid var(--grid); overflow:hidden; cursor:default;
+}
+.row:hover,.row.hl{background:var(--hi)}
+.dot{flex:none; width:8px; height:8px; border-radius:2px; background:var(--wave)}
+.ana .dot{background:var(--wave-a); border-radius:50%}
+.dot.b{background:var(--wave-b)}           /* 排在 .ana .dot 之后，同权重后来居上 */
+.row .meta{flex:1; min-width:0}
+.row .nm{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--ink-1)}
+.row .sub{font-size:10px; color:var(--muted); white-space:nowrap}
+.row .val{
+  flex:none; font-variant-numeric:tabular-nums; color:var(--ink-2);
+  font-size:12px; min-width:34px; text-align:right;
+}
+body.cmp .row .val{min-width:72px}         /* 对比时一格里放「主 / 对比」两个读数 */
+.row.off{opacity:.38}
+.row .tag,.pk .tag{
+  flex:none; font-size:10px; line-height:1.5; padding:0 4px; border-radius:3px;
+  color:var(--wave-b); border:1px solid var(--wave-b);
+}
+.row .tag.ne,.pk .tag.ne{color:var(--mk-a); border-color:var(--mk-a)}
+#split{flex:none; width:5px; cursor:col-resize; background:transparent; margin-left:-3px; z-index:2}
+#split:hover{background:var(--hi)}
+#scroll{flex:1; overflow-y:auto; overflow-x:hidden; min-width:0; position:relative}
+#wave{display:block}
+#noRows{
+  position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+  color:var(--muted); pointer-events:none;
+}
+/* ---------- 勾选栏 ---------- */
+#picker{
+  flex:none; width:216px; display:flex; flex-direction:column; min-height:0;
+  border-right:1px solid var(--border); background:var(--surface-1);
+}
+body:not(.loaded) #picker, body.pk-off #picker{display:none}
+.pkHead{
+  display:flex; align-items:center; gap:6px; padding:7px 8px; font-size:12px;
+  border-bottom:1px solid var(--border);
+}
+.pkHead b{font-weight:600}
+.pkHead .n{margin-left:auto; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums}
+.pkHead button{padding:1px 6px; line-height:1.2}
+.pkBtns{display:flex; gap:4px; padding:6px 8px 0}
+.pkBtns.kinds{padding-bottom:6px; border-bottom:1px solid var(--border)}
+.pkBtns button{flex:1; padding:3px 0; font-size:11px}
+.pkBtns button.on{border-color:var(--wave); background:var(--hi)}
+#pkList{flex:1; overflow-y:auto; padding:2px 0}
+.pk{
+  display:flex; align-items:center; gap:6px; padding:3px 8px;
+  font-size:12px; cursor:pointer; user-select:none;
+}
+.pk:hover{background:var(--hi)}
+.pk input{flex:none; margin:0; accent-color:var(--wave)}
+.pk .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pk.const .nm{color:var(--muted)}
+#pkNone2{padding:10px 8px; color:var(--muted); font-size:12px}
+#status{
+  flex:none; display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  padding:5px 10px; border-top:1px solid var(--border); background:var(--surface-1);
+  color:var(--ink-2); font-size:12px; font-variant-numeric:tabular-nums;
+}
+#status .k{color:var(--muted)}
+#status .mA{color:var(--mk-a)} #status .mB{color:var(--mk-b)}
+#status .hint{color:var(--muted); margin-left:auto; text-align:right}
+#drop{
+  position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+  background:rgba(42,120,214,.10); border:3px dashed var(--wave);
+  font-size:18px; color:var(--ink-1); z-index:9;
+}
+#drop.on{display:flex}
+/* BLF 解码要几十秒，期间把界面挡住，免得再点一次又发一遍 */
+#busy{
+  position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+  background:rgba(0,0,0,.45); font-size:16px; color:#fff; z-index:10;
+}
+#busy.on{display:flex}
+#busy div{
+  padding:18px 26px; border-radius:8px; background:var(--surface-1); color:var(--ink-1);
+  border:1px solid var(--border); text-align:center; line-height:1.7;
+}
+#busy .sub{color:var(--muted); font-size:12px}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>信号波形查看器</h1>
+  <button id="pkTgl" title="显示/隐藏信号勾选栏 (Ctrl+B)">☰ 信号</button>
+  <label class="btn" id="fileBtn" title="CSV 直接读；BLF 要由 csv2wave.py 起的服务解码（双击 WaveformViewer.bat）">
+    打开 CSV/BLF<input type="file" id="file" accept=".csv,.blf,text/csv"></label>
+  <label class="btn" id="fileBBtn" title="再开一张表叠在主表上；同名信号画在同一行，橙色虚线是对比表&#10;BLF 同样要由 csv2wave.py 起的服务解码">
+    对比 CSV/BLF<input type="file" id="fileB" accept=".csv,.blf,text/csv"></label>
+  <button id="cmpX" title="移除对比表">×</button>
+  <span id="fname">未加载文件</span>
+  <span id="fnameB"></span>
+  <span class="sp"></span>
+  <input type="text" id="filter" placeholder="过滤信号名…">
+  <label class="chk"><input type="checkbox" id="hideConst">隐藏无变化</label>
+  <label class="chk" id="diffChk" title="只留下两张表对不上的信号">
+    <input type="checkbox" id="onlyDiff">只看差异</label>
+  <span class="grp" id="alignGrp" title="按哪一路信号的首次跳变把两张表对齐；默认挑一路两边都跳变过的 enable（● ）&#10;enable 全 0 时兜底到真亮起来的那一路 pwm / pixel，Request / status 只能手动选">
+    对齐<select id="anchor"></select><span id="alignOff"></span></span>
+  <span class="grp" id="tolGrp" title="对上的判定：跳变配对后时间差不超过时间容差、数值差不超过数值容差。数字量(0/1)不吃数值容差&#10;配对时被跨过去的一段按跳帧论处，连续超过跳帧上限才算对不上&#10;末尾一侧多出的一段同样按跳帧论处，但必须贴着可比区间的末尾">
+    容差<input type="number" id="tolT" min="0" step="5" value="20" title="时间容差 [ms]">ms
+    <input type="number" id="tolV" min="0" step="1" value="5" title="数值容差">
+    跳帧<input type="number" id="tolJ" min="0" step="1" value="1" title="漏帧 / 多帧的连续段上限，同 LightFunction 的 max_dropped_frames / max_stepped_frames&#10;末尾多出的一段也吃这个上限，调 0 就没有末尾容错"></span>
+  <span class="grp">行高<input type="range" id="laneH" min="18" max="90" step="2" value="38"></span>
+  <button id="zin" title="放大 (+)">＋</button>
+  <button id="zout" title="缩小 (−)">−</button>
+  <button id="fit" title="适应全部 (F / 双击)；对比时时间轴锁在两表重叠的区间内">适应</button>
+  <button id="clr" title="清除标记 (Esc)">清标记</button>
+  <button id="png" title="导出当前视图 PNG">PNG</button>
+  <button id="theme" title="切换主题">◐</button>
+</div>
+
+<div id="main">
+  <aside id="picker">
+    <div class="pkHead">
+      <b>显示信号</b><span class="n" id="pkCount"></span>
+      <button id="pkClose" title="收起 (Ctrl+B)">‹</button>
+    </div>
+    <div class="pkBtns">
+      <button id="pkAll" title="勾选当前列出的全部信号">全选</button>
+      <button id="pkNone" title="取消勾选当前列出的全部信号">全不选</button>
+      <button id="pkInv" title="反转当前列出信号的勾选">反选</button>
+    </div>
+    <div class="pkBtns kinds">
+      <button id="kEna">Enable</button>
+      <button id="kPwm">Pwm</button>
+      <button id="kPix">Pixel</button>
+    </div>
+    <div id="pkList"></div>
+  </aside>
+  <div id="empty">
+    <b>把 CSV / BLF 拖到这里，或点左上角「打开 CSV/BLF」</b>
+    <div>格式：第一行 <code>Signal / Time [ms], t0, t1, …</code>，其后每行 <code>信号名, 值, 值, …</code></div>
+    <div id="blfHint">BLF 由 csv2wave.py 起的服务解码，双击 <code>WaveformViewer.bat</code> 打开本页即可</div>
+    <div>装好主表后可再点「对比 CSV/BLF」叠上第二张表，同名信号画在同一行</div>
+    <div>滚轮缩放（触摸板两指上下滚列表，Ctrl+滚轮/捏合缩放）· 拖动平移 · Shift+滚轮平移</div>
+    <div>单击放 A 标记 · 右键放 B 标记 · 双击适应</div>
+  </div>
+  <div id="view">
+    <div id="head">
+      <div id="headL"><span>信号</span><span id="curLbl">值</span></div>
+      <div id="ruWrap"><canvas id="ruler"></canvas></div>
+    </div>
+    <div id="body">
+      <div id="names"><div id="namesIn"></div></div>
+      <div id="split"></div>
+      <div id="scroll"><canvas id="wave"></canvas><div id="noRows"></div></div>
+    </div>
+    <div id="status">
+      <span><span class="k">光标</span> <span id="sCur">—</span></span>
+      <span><span class="k mA">A</span> <span id="sA">—</span></span>
+      <span><span class="k mB">B</span> <span id="sB">—</span></span>
+      <span><span class="k">Δt</span> <span id="sD">—</span></span>
+      <span><span class="k">视窗</span> <span id="sWin">—</span></span>
+      <span class="hint" id="sHint"></span>
+    </div>
+  </div>
+</div>
+<div id="drop">松开以加载 CSV / BLF</div>
+<div id="busy"><div><b id="busyMsg"></b><div class="sub">解码在 csv2wave.py 那边跑，首次较慢，产物会留在 PixelTables/Converted/</div></div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const ruler = $('ruler'), wave = $('wave');
+const rctx = ruler.getContext('2d'), wctx = wave.getContext('2d');
+const scroller = $('scroll'), namesEl = $('names'), namesIn = $('namesIn');
+const pkList = $('pkList');
+
+const S = {
+  A: null, B: null,     // 主表 / 对比表：{times, list, map, fname}，两张表各有各的时间轴
+  times: [],            // 主表时间戳 (ms)，升序
+  sigs: [],             // {name, a, b, digital, min, max, constant, side, diff}；a/b 为两表里的道
+  rows: [],             // 当前可见信号（过滤后），元素为 S.sigs 的引用
+  tMin: 0, tMax: 1,
+  t0: 0, t1: 1,         // 视窗
+  laneH: 38, nameW: 260,
+  mA: null, mB: null, hover: null,
+  hoverRow: -1,
+  W: 0, H: 0, dpr: 1,
+};
+const RULER_H = 26, PAD = 6;
+
+/* ---------------- 工具 ---------------- */
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const span = () => S.t1 - S.t0;
+const t2x  = t => (t - S.t0) / (S.t1 - S.t0) * S.W;
+const x2t  = x => S.t0 + x / S.W * (S.t1 - S.t0);
+
+function fmtT(t, step){
+  if (!isFinite(t)) return '—';
+  const d = step === undefined ? 3 : clamp(Math.ceil(-Math.log10(step)) + (step < 1 ? 1 : 0), 0, 4);
+  return t.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d}) + ' ms';
+}
+function fmtV(v){
+  if (v === undefined || !isFinite(v)) return '—';
+  return Number.isInteger(v) ? String(v) : (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2));
+}
+// 采样保持：返回 t 时刻在时间轴 T 上生效的采样下标，早于首采样返回 -1
+function idxIn(T, t){
+  let lo = 0, hi = T.length - 1;
+  if (t < T[0]) return -1;
+  while (lo < hi){ const m = (lo + hi + 1) >> 1; if (T[m] <= t) lo = m; else hi = m - 1; }
+  return lo;
+}
+const idxAt = t => idxIn(S.times, t);
+
+/* ---------------- CSV 解析 ---------------- */
+function splitLine(line){
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++){
+    const c = line[i];
+    if (q){ if (c === '"'){ if (line[i+1] === '"'){ cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur); return out;
+}
+
+function parseCSV(text){
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (!lines.length) throw new Error('文件为空');
+  const head = splitLine(lines[0]);
+  const times = [];
+  for (let i = 1; i < head.length; i++){
+    const v = parseFloat(head[i]);
+    if (!isFinite(v)) throw new Error('第 1 行第 ' + (i+1) + ' 列不是时间数值：「' + head[i] + '」');
+    times.push(v);
+  }
+  if (times.length < 2) throw new Error('时间列少于 2 个，无法绘制');
+  for (let i = 1; i < times.length; i++)
+    if (times[i] < times[i-1]) throw new Error('时间戳非升序（第 ' + (i+2) + ' 列）');
+
+  const list = [];
+  for (let r = 1; r < lines.length; r++){
+    const c = splitLine(lines[r]);
+    const name = c[0].trim();
+    if (!name) continue;
+    const vals = new Float64Array(times.length);
+    let min = Infinity, max = -Infinity, last = 0, onlyBin = true;
+    for (let i = 0; i < times.length; i++){
+      const raw = c[i+1];
+      let v = raw === undefined || raw.trim() === '' ? NaN : parseFloat(raw);
+      if (!isFinite(v)) v = last;         // 缺值沿用上一采样
+      last = v; vals[i] = v;
+      if (v < min) min = v;
+      if (v > max) max = v;
+      if (v !== 0 && v !== 1) onlyBin = false;
+    }
+    list.push({name, vals, bin: onlyBin, min, max});
+  }
+  if (!list.length) throw new Error('没有解析到任何信号行');
+  return {times, list};
+}
+
+/* ---------------- 装载 ---------------- */
+// 主表 A + 可选的对比表 B。两张表的时间轴各自独立，同名信号叠在同一行里画（见 drawSignal）
+function makeTable(text, fname){
+  const d = parseCSV(text);
+  const map = new Map();
+  for (const tr of d.list){
+    tr.tr = transitionsOf(d.times, tr.vals);      // 跳变表算一次，对齐和判定都用它
+    if (!map.has(tr.name)) map.set(tr.name, tr);  // 同名多行以第一行为准
+  }
+  return {times: d.times, list: d.list, map, fname};
+}
+
+function load(text, fname){ setTable('A', text, fname); }          // csv2wave 内嵌的引导脚本调这个
+function loadCompare(text, fname){ setTable('B', text, fname); }
+
+function setTable(which, text, fname){
+  let table;
+  try { table = makeTable(text, fname); }
+  catch (e){ alert('解析失败：' + e.message); return; }
+  S[which] = table;
+  applyTables();
+}
+
+function mkSig(name, a, b){
+  const has = [a, b].filter(Boolean);
+  const min = Math.min(...has.map(t => t.min));
+  const max = Math.max(...has.map(t => t.max));
+  return {name, a, b, min, max,
+          digital: has.every(t => t.bin),
+          constant: min === max,
+          side: a && b ? '' : (a ? 'A' : 'B'),    // 只在其中一张表里出现的信号
+          diff: false, visible: true};
+}
+
+// 两张表 -> 行集合。勾选状态按信号名沿用，换表 / 加表都不丢勾选
+function applyTables(){
+  if (!S.A && S.B){ S.A = S.B; S.B = null; }      // 只给了对比表就当主表用
+  const A = S.A, B = S.B;
+  if (!A) return;
+
+  const wasVisible = new Map(S.sigs.map(s => [s.name, s.visible]));
+  const sigs = [], seen = new Set();
+  for (const tr of A.list){
+    sigs.push(mkSig(tr.name, tr, B ? B.map.get(tr.name) || null : null));
+    seen.add(tr.name);
+  }
+  if (B) for (const tr of B.list){
+    if (seen.has(tr.name)) continue;
+    seen.add(tr.name);
+    sigs.push(mkSig(tr.name, null, tr));          // 只有对比表里有的信号，本身就是一处差异
+  }
+  for (const s of sigs) if (wasVisible.has(s.name)) s.visible = wasVisible.get(s.name);
+
+  S.sigs = sigs;
+  S.times = A.times;
+  S.mA = S.mB = S.hover = null;
+  S.cands = null;                    // 行集合变了，锚点候选要重算
+
+  buildAnchorList();
+  applyAlign(pickAnchor());          // 默认拿一路 enable 把两张表对齐
+
+  document.body.classList.add('loaded');
+  document.body.classList.toggle('cmp', !!B);
+  $('empty').style.display = 'none';
+  $('view').style.display = 'flex';
+  $('fname').textContent = A.fname + ' · ' + A.list.length + ' 信号 · ' + A.times.length + ' 采样';
+  fitAll();
+  buildPicker();
+  rebuildRows();
+}
+
+function dropCompare(){ S.B = null; $('onlyDiff').checked = false; applyTables(); }
+
+/* ---------------- 两表对齐 ---------------- */
+// 参照 LightFunction._pickAnchor：拿一路两张表里都跳变过的 enable 当锚点，把对比表整体平移到
+// 锚点的首次跳变重合。这样比的就是"每次波动相对于点灯行为的时间差"，而不是两次录制的绝对时刻。
+// enable 全 0（整场没亮 / 表里压根没有 enable 列）时按档兜底，换别的点亮信号顶上，见 pickAnchor。
+const ENABLE_KEY = 'ChEna';        // 大小写敏感：ChEna 信号名里也带 "…ActnOfLedLoBeam"
+const STATUS_KEY = 'Sts';          // status 列名形如 s_StsOfAfsRi（DataDefinition 里 s_Status* 的 mapping）
+const REQUEST_KEY = 'Request';     // Record 写死的第一列列名
+
+const TIER_ENABLE = 0, TIER_OTHER = 1;                    // 越小越优先当锚点
+
+function anchorTier(name){ return name.includes(ENABLE_KEY) ? TIER_ENABLE : TIER_OTHER; }
+
+// Request / status 不参与自动挑选：Request 是本次自己 Set 的激励，status 是功能级状态，
+// 两者都不跟着某一路通道的点灯动作走，拿它们对齐等于按绝对时刻比，ECU 的响应延迟差异会摊到
+// 每一列上，而不是被锚点抵掉。要看还是能手动选。
+function autoSkip(name){ return name === REQUEST_KEY || name.includes(STATUS_KEY); }
+
+// 一条道的全部跳变 [{t, fr, to}]，首个采样是初始状态不算一次跳变（同 _seriesTransitions）。
+// fr 是变化前的值，漏帧 / 多帧那一段要拿它当基准（见 excursionCost）
+function transitionsOf(T, V){
+  const out = [];
+  let prev = V[0];
+  for (let i = 1; i < V.length; i++) if (V[i] !== prev){ out.push({t: T[i], fr: prev, to: V[i]}); prev = V[i]; }
+  return out;
+}
+
+// 候选锚点：两张表里都在、且两边都跳变过的信号。enable 排在前面，其余的留给手动选
+function anchorCandidates(){ return S.cands || (S.cands = computeCandidates()); }
+
+function computeCandidates(){
+  if (!S.B) return [];
+  const out = [];
+  S.sigs.forEach((s, order) => {
+    if (!s.a || !s.b) return;
+    const ta = s.a.tr, tb = s.b.tr;
+    if (!ta.length || !tb.length) return;
+    out.push({name: s.name, order, first: ta[0].t, shift: ta[0].t - tb[0].t,
+              tier: anchorTier(s.name), skip: autoSkip(s.name),
+              same: ta.length === tb.length});
+  });
+  out.sort((x, y) => (x.tier - y.tier) || (x.first - y.first) || (x.order - y.order));
+  return out;
+}
+
+// 挑法与 _pickAnchor 一致：
+//   1. enable 里取两边跳变次数一样、首次跳变最早的那一路；
+//   2. enable 只是次数对不上（一边多动一次）就还用它 —— 那是真差异，得留着让人看见，不能兜底绕开；
+//   3. enable 一路都没跳变过（全 0 / 表里没有 enable 列）才兜底：拿真亮起来的那一路 pwm / pixel
+//      顶上，同样先找次数一致的，没有才放宽到次数对不上的；
+//   4. Request / status 全程不参与自动挑选（见 autoSkip），手动仍可选。
+// 一个都没有就不对齐。
+function pickAnchor(){
+  const cands = anchorCandidates().filter(c => !c.skip);
+  const enables = cands.filter(c => c.tier === TIER_ENABLE);
+  const others  = cands.filter(c => c.tier === TIER_OTHER);
+  for (const pool of [enables.filter(c => c.same), enables,
+                      others.filter(c => c.same), others])
+    if (pool.length) return pool[0].name;
+  return '';
+}
+
+function buildAnchorList(){
+  const sel = $('anchor');
+  const cands = anchorCandidates();
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = ''; none.textContent = '不对齐（原始时间轴）';
+  sel.appendChild(none);
+  for (const c of cands){
+    const o = document.createElement('option');
+    o.value = c.name;
+    o.textContent = (c.tier === TIER_ENABLE ? '● ' : '') + c.name
+                  + (c.same ? '' : ' (次数不同)') + (c.skip ? ' (仅手动)' : '');
+    o.title = c.name + '：主表首次跳变 ' + fmtT(c.first) + '，对比表需平移 ' + fmtT(c.shift)
+            + (c.skip ? '\nRequest / status 不是通道级的点灯行为，自动挑锚点时跳过' : '');
+    sel.appendChild(o);
+  }
+  sel.disabled = !cands.length;
+}
+
+// 选定锚点 -> 算出对比表的平移量，并据此重算时间范围与差异
+function applyAlign(name){
+  const B = S.B;
+  S.anchor = name || '';
+  S.off = 0;
+  if (B && S.anchor){
+    const hit = anchorCandidates().find(c => c.name === S.anchor);
+    if (hit) S.off = hit.shift; else S.anchor = '';
+  }
+  $('anchor').value = S.anchor;
+  S.tB = B ? Array.prototype.map.call(B.times, t => t + S.off) : [];
+
+  // 两张录制的长度/基线往往差很多（对齐后对比表可能甩出去几十秒），只有一张表有数据的区段
+  // 既没法比、看着又是一大片空白。直接把时间轴钉死在两表重叠的区间里 —— 缩放平移都过不去。
+  const heads = B ? [S.A.times, S.tB] : [S.A.times];
+  const uMin = Math.min(...heads.map(t => t[0]));
+  const uMax = Math.max(...heads.map(t => t[t.length - 1]));
+  const lo = Math.max(...heads.map(t => t[0]));
+  const hi = Math.min(...heads.map(t => t[t.length - 1]));
+  const overlap = lo < hi;
+  S.tMin = overlap ? lo : uMin;
+  S.tMax = overlap ? hi : uMax;
+  if (S.tMax <= S.tMin) S.tMax = S.tMin + 1;
+  S.hidden = overlap ? (lo - uMin) + (uMax - hi) : 0;    // 被挡在视野外的时长，写进 tooltip
+
+  markDiffs();
+  updateCmpLabel();
+}
+
+function updateCmpLabel(){
+  const B = S.B;
+  if (!B) return;
+  const n = S.sigs.filter(s => s.diff).length;
+  $('fnameB').textContent = '⇄ ' + B.fname + ' · ' + B.list.length + ' 信号 · ' +
+    (n ? n + ' 个对不上' : '全部对上');
+  $('fnameB').title = B.fname + '\n橙色虚线为对比表' +
+    (S.anchor ? '\n以 "' + S.anchor + '" 的首次跳变对齐，整体平移 ' + fmtT(S.off)
+              : '\n未对齐，两表按各自的原始时刻叠加') +
+    '\n判定：跳变时间差 ≤ ' + tolT() + ' ms、数值差 ≤ ' + tolV() + ' 才算对上，'
+                          + '连续跳帧 ≤ ' + tolJ() + ' 帧不计（末尾多出的一段同此）' +
+    (S.hidden > 0.001 ? '\n时间轴锁在两表重叠的 ' + fmtT(S.tMin) + ' … ' + fmtT(S.tMax) +
+                        '，区间外只有一张表有数据的 ' + fmtT(S.hidden) + ' 已挡掉' : '');
+  // 锚点没落在 enable 上就是走了兜底（enable 全 0 / 表里没有 enable 列），标出来：
+  // 底下每一列的时间差是相对这一路算的，不是相对点灯使能沿
+  const tier = S.anchor ? anchorTier(S.anchor) : TIER_ENABLE;
+  $('alignOff').textContent = (S.anchor ? (S.off >= 0 ? '+' : '') + fmtT(S.off) : '')
+                            + (tier === TIER_ENABLE ? '' : ' 兜底');
+  $('alignGrp').title = '按哪一路信号的首次跳变把两张表对齐；默认挑一路两边都跳变过的 enable（● ）'
+    + '\nenable 全 0 时兜底到真亮起来的那一路 pwm / pixel，Request / status 只能手动选'
+    + (tier === TIER_ENABLE ? ''
+       : '\n当前锚点不是 enable，各列的时间差是相对 "' + S.anchor + '" 算的');
+}
+
+// 容差改了：重判一遍，标签、勾选栏的 ≠ 和「只看差异」都跟着更新
+function recheck(){
+  markDiffs();
+  updateCmpLabel();
+  buildPicker();
+  rebuildRows();
+}
+
+/* ---------------- 对不对得上 ---------------- */
+// 判定沿用 LightFunction._alignChanges / _compareDeltas 的思路，而不是逐点比数值：
+//   1. 拿一侧的每次跳变去另一侧找「变化后的值相同、时间差在时间容差内」的那次，配成一对；
+//      被跨过去的那一段按跳帧论处（见 skipOK），超了上限才算对不上。
+//   2. 两侧都找不到同值的，就顺位硬配，再看时间差是否超容差、值差是否超容差。
+//   3. 配到一侧走完，另一侧尾部还剩的那一段按 tailOK 判 —— 这一条 LightFunction 那边没有，
+//      它的尾部一律算差异；查看器是拿两次录制互相看，掐断时刻不同是常态。
+// 只在两张表都有数据的区间里比（见 applyAlign 的重叠区），区间外没有可比的值。
+// 数字量（全程只有 0/1 的）不吃数值容差 —— 0 和 1 只差 1，套上 ±5 等于不比值了。
+const FRAME_MS = 20;                    // 动画帧周期 [ms]，同 LightFunction._compareDeltas 的 allowed_span
+
+// 输入框清空/填了负数就退回默认值，别把容差悄悄变成 0
+const tolOf = (id, dflt) => { const v = parseFloat($(id).value); return v >= 0 ? v : dflt; };
+const tolT = () => tolOf('tolT', 20);                       // 时间容差 [ms]
+const tolV = () => tolOf('tolV', 5);                        // 数值容差
+const tolJ = () => tolOf('tolJ', 1);                        // 漏帧 / 多帧的连续段上限
+
+// list 里 start 及其之后，值等于 to、时刻（加上 off）落在 t ± ttol 内且最接近的那次的序号
+function windowMatch(list, start, off, to, t, ttol){
+  let best = -1, bestDev = Infinity;
+  for (let k = start; k < list.length; k++){
+    const dt = list[k].t + off - t;
+    if (dt > ttol) break;                                   // 已过窗口右沿，后面只会更远
+    const dev = Math.abs(dt);
+    if (dev <= ttol && list[k].to === to && dev < bestDev){ best = k; bestDev = dev; }
+  }
+  return best;
+}
+
+// 被跨过去的一段的计费（同 LightFunction._excursionCost）：held 是另一侧全程停着的那个值，
+// 即这一段头一次跳变的变化前的值；cost 只数真正离开 held 的采样点，所以「出去又回来」的
+// 一段比段长少算。span 是这一段的时间跨度 —— viewer 只有一个全局平移，同侧原始时刻相减即可。
+function excursionCost(seg){
+  const held = seg[0].fr;
+  let cost = 0;
+  for (const x of seg) if (x.to !== held) cost++;
+  return {cost, span: seg[seg.length - 1].t - seg[0].t};
+}
+
+// 这一段是不是「Canoe 漏掉的帧」/「采样粒度不同多出的中间台阶」，而不是真差异：
+// 计费采样点数不超上限，且跨度不超过这些帧本该占的时长 —— 掉帧只可能吃掉整帧，跨度过大
+// 说明那一侧是真的停在 held 没动，不是漏帧（同 LightFunction._compareDeltas 的 allowed_span）。
+function skipOK(seg, maxSkip){
+  const {cost, span} = excursionCost(seg);
+  return cost <= maxSkip && span <= FRAME_MS * (cost + 1);
+}
+
+// 尾部一侧还剩下的那一段：两次录制掐断的时刻本来就不会一样，末尾多出的这一段同样按
+// 跳帧论处。跨度不在段内量，而是量到可比区间的末尾 hi —— 另一侧从这次跳变起一直停在
+// held 没动，停得越久越说明是真差异，而不是被掐掉的那几帧。off 是这一侧的平移量。
+function tailOK(seg, off, hi, maxSkip){
+  const {cost} = excursionCost(seg);
+  return cost <= maxSkip && hi - (seg[0].t + off) <= FRAME_MS * (cost + 1);
+}
+
+function sigMatches(s, lo, hi, ia0, ib0, ttol, vtol, maxSkip){
+  const off = S.off, vt = s.digital ? 0 : vtol;
+  const a = s.a.tr.filter(x => x.t >= lo && x.t <= hi);
+  const b = s.b.tr.filter(x => x.t + off >= lo && x.t + off <= hi);
+  // 比较区间起点上的保持值：两次录制得从同一个状态出发，否则后面配得上也没意义
+  if (Math.abs(s.a.vals[ia0] - s.b.vals[ib0]) > vt) return false;
+
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length){
+    let m = windowMatch(b, j, off, a[i].to, a[i].t, ttol);
+    // 对比表里被跨过去的那几次主表没录到 —— 漏帧
+    if (m >= 0){ if (m > j && !skipOK(b.slice(j, m), maxSkip)) return false; i++; j = m + 1; continue; }
+    m = windowMatch(a, i, 0, b[j].to, b[j].t + off, ttol);
+    // 反过来，主表多出的中间台阶对比表里没有 —— 多帧。每一段各判各的，不跨段累加
+    if (m >= 0){ if (m > i && !skipOK(a.slice(i, m), maxSkip)) return false; i = m + 1; j++; continue; }
+    if (Math.abs(a[i].t - (b[j].t + off)) > ttol) return false;
+    if (Math.abs(a[i].to - b[j].to) > vt) return false;
+    i++; j++;
+  }
+  // 循环退出时至多一侧还有剩，剩下的按尾部论处（见 tailOK）
+  if (i < a.length) return tailOK(a.slice(i), 0, hi, maxSkip);
+  if (j < b.length) return tailOK(b.slice(j), off, hi, maxSkip);
+  return true;
+}
+
+function markDiffs(){
+  const A = S.A, B = S.B;
+  if (!A || !B){ for (const s of S.sigs) s.diff = false; return; }
+  const lo = S.tMin, hi = S.tMax, overlap = lo < hi;   // 可比区间 = 视野区间 = 两表重叠区
+  const ia0 = overlap ? Math.max(0, idxIn(A.times, lo)) : 0;   // 区间起点在两条轴上的下标，
+  const ib0 = overlap ? Math.max(0, idxIn(S.tB, lo)) : 0;      // 各信号共用，不用逐个二分
+  const ttol = tolT(), vtol = tolV(), maxSkip = tolJ();
+  for (const s of S.sigs){
+    s.diff = !s.a || !s.b || !overlap || !sigMatches(s, lo, hi, ia0, ib0, ttol, vtol, maxSkip);
+  }
+}
+
+/* ---------------- 勾选栏 ---------------- */
+// 列表随过滤框联动；勾选状态存在 sig.visible 上，过滤不会丢失勾选
+let pkAnchor = null;                       // Shift 连选的锚点（在当前列表中的位置）
+
+function buildPicker(){
+  pkAnchor = null;
+  pkList.innerHTML = '';
+  const q = $('filter').value.trim().toLowerCase();
+  const frag = document.createDocumentFragment();
+  S.sigs.forEach((s, i) => {
+    if (q && !s.name.toLowerCase().includes(q)) return;
+    const el = document.createElement('label');
+    el.className = 'pk' + (s.digital ? '' : ' ana') + (s.constant ? ' const' : '') +
+                   (s.side === 'B' ? ' bside' : '');
+    el.dataset.i = i;
+    el.title = s.name + (s.constant ? '（全程无变化）' : '') + sideNote(s);
+    el.innerHTML = '<input type="checkbox"><span class="dot"></span><span class="nm"></span>' +
+                   tagHTML(s);
+    el.querySelector('input').checked = s.visible;
+    el.querySelector('.nm').textContent = s.name;
+    frag.appendChild(el);
+  });
+  if (!frag.childNodes.length){
+    const d = document.createElement('div');
+    d.id = 'pkNone2';
+    d.textContent = '没有匹配「' + $('filter').value.trim() + '」的信号';
+    frag.appendChild(d);
+  }
+  pkList.appendChild(frag);
+  updatePkCount();
+  syncKindBtns();
+}
+
+// 只在一张表里出现 -> 标 "只在主表" / "只在对比表"；两边都有但对不上 -> 标 ≠
+function tagHTML(s){
+  if (!S.B) return '';
+  if (s.side) return '<span class="tag">只在 ' + (s.side === 'A' ? '主表' : '对比表') + '</span>';
+  return s.diff ? '<span class="tag ne">≠</span>' : '';
+}
+function sideNote(s){
+  if (!S.B) return '';
+  if (s.side === 'A') return '\n只有主表里有这一路';
+  if (s.side === 'B') return '\n只有对比表里有这一路';
+  return s.diff ? '\n两张表对不上' : '\n两张表在容差内对得上';
+}
+
+function updatePkCount(){
+  const n = S.sigs.filter(s => s.visible).length;
+  $('pkCount').textContent = n + ' / ' + S.sigs.length;
+}
+
+// Shift+点击：把锚点到当前项之间的所有条目设成与当前项相同的勾选状态
+pkList.addEventListener('click', e => {
+  const box = e.target;
+  if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return;
+  const items = Array.prototype.filter.call(pkList.children, el => el.classList.contains('pk'));
+  const row = box.closest('.pk');
+  const idx = items.indexOf(row);
+  const state = box.checked;
+  if (e.shiftKey && pkAnchor !== null && pkAnchor < items.length && pkAnchor !== idx){
+    const a = Math.min(pkAnchor, idx), b = Math.max(pkAnchor, idx);
+    for (let i = a; i <= b; i++){
+      items[i].querySelector('input').checked = state;
+      S.sigs[+items[i].dataset.i].visible = state;
+    }
+  }
+  S.sigs[+row.dataset.i].visible = state;
+  pkAnchor = idx;
+  updatePkCount();
+  syncKindBtns();
+  rebuildRows();
+});
+
+function bulk(fn, pick){
+  for (const el of pkList.children){
+    if (!el.classList.contains('pk')) continue;
+    const s = S.sigs[+el.dataset.i];
+    if (pick && !pick(s)) continue;
+    s.visible = fn(s.visible);
+    el.querySelector('input').checked = s.visible;
+  }
+  pkAnchor = null;
+  updatePkCount();
+  syncKindBtns();
+  rebuildRows();
+}
+$('pkAll').onclick  = () => bulk(() => true);
+$('pkNone').onclick = () => bulk(() => false);
+$('pkInv').onclick  = () => bulk(v => !v);
+
+/* ---------------- 按类快选 ---------------- */
+// 大小写敏感：ChEna 的信号名里带 "…ActnOfLedLoBeam"，小写 led 会把使能信号一起圈进 Pixel
+const KINDS = [
+  {id: 'kEna', key: 'ChEna',   what: '通道使能'},
+  {id: 'kPwm', key: 'ChInten', what: '通道亮度'},
+  {id: 'kPix', key: 'LED',     what: 'pixel'},
+];
+// 与全选/全不选一致，只作用于当前列出的（过滤后的）信号
+function listedOf(key){
+  const out = [];
+  for (const el of pkList.children){
+    if (!el.classList.contains('pk')) continue;
+    const s = S.sigs[+el.dataset.i];
+    if (s.name.includes(key)) out.push([el, s]);
+  }
+  return out;
+}
+function toggleKind(key){
+  const items = listedOf(key);
+  if (!items.length) return;
+  const on = !items.every(([, s]) => s.visible);   // 已经全勾上就取消，否则一次勾满
+  for (const [el, s] of items){ s.visible = on; el.querySelector('input').checked = on; }
+  pkAnchor = null;
+  updatePkCount();
+  syncKindBtns();
+  rebuildRows();
+}
+function syncKindBtns(){
+  for (const k of KINDS){
+    const items = listedOf(k.key), btn = $(k.id);
+    const on = items.length > 0 && items.every(([, s]) => s.visible);
+    btn.disabled = !items.length;
+    btn.classList.toggle('on', on);
+    btn.title = '含 ' + k.key + ' 的' + k.what + '信号，当前列出 ' + items.length + ' 个' +
+                (items.length ? '，点击' + (on ? '全部取消' : '全部勾上') : '');
+  }
+}
+for (const k of KINDS) $(k.id).onclick = () => toggleKind(k.key);
+
+function togglePicker(open){
+  const off = open === undefined ? !document.body.classList.contains('pk-off') : !open;
+  document.body.classList.toggle('pk-off', off);
+  $('pkTgl').style.opacity = off ? '.55' : '1';
+  if (S.rows.length || S.sigs.length) resize();
+}
+$('pkTgl').onclick = () => togglePicker();
+$('pkClose').onclick = () => togglePicker(false);
+
+function rebuildRows(){
+  const q = $('filter').value.trim().toLowerCase();
+  const hideC = $('hideConst').checked;
+  const onlyD = !!S.B && $('onlyDiff').checked;
+  S.rows = S.sigs.filter(s => s.visible &&
+    (!q || s.name.toLowerCase().includes(q)) && (!hideC || !s.constant) && (!onlyD || s.diff));
+  $('noRows').style.display = S.sigs.length && !S.rows.length ? 'flex' : 'none';
+  $('noRows').textContent = !S.sigs.some(s => s.visible) ? '左栏未勾选任何信号'
+    : onlyD ? '勾选的信号在两张表里都对得上' : '当前过滤条件下没有信号';
+  namesIn.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  S.rows.forEach((s, i) => {
+    const el = document.createElement('div');
+    el.className = 'row' + (s.digital ? '' : ' ana') + (s.constant ? ' off' : '');
+    el.style.height = S.laneH + 'px';
+    el.dataset.i = i;
+    el.title = s.name + '  [' + fmtV(s.min) + ' … ' + fmtV(s.max) + ']' + sideNote(s);
+    el.innerHTML = (s.a ? '<span class="dot"></span>' : '') +
+      (s.b ? '<span class="dot b"></span>' : '') +
+      '<div class="meta"><div class="nm"></div>' +
+      (s.digital ? '' : '<div class="sub">' + fmtV(s.min) + ' – ' + fmtV(s.max) + '</div>') +
+      '</div>' + tagHTML(s) + '<div class="val">—</div>';
+    el.querySelector('.nm').textContent = s.name;
+    frag.appendChild(el);
+  });
+  namesIn.appendChild(frag);
+  $('sHint').textContent = S.rows.length + '/' + S.sigs.length + ' 信号';
+  resize();
+}
+/* ---------------- 尺寸 ---------------- */
+function css(n){ return getComputedStyle(document.body).getPropertyValue(n).trim(); }
+
+function resize(){
+  S.dpr = window.devicePixelRatio || 1;
+  namesEl.style.width = S.nameW + 'px';
+  $('headL').style.width = (S.nameW + 2) + 'px';   // +2 = 分隔条净宽，保证刻度与波形对齐
+  S.W = Math.max(80, scroller.clientWidth);
+  S.H = Math.max(1, S.rows.length * S.laneH);
+  for (const [cv, h] of [[ruler, RULER_H], [wave, S.H]]){
+    cv.style.width = S.W + 'px'; cv.style.height = h + 'px';
+    cv.width = Math.round(S.W * S.dpr); cv.height = Math.round(h * S.dpr);
+  }
+  ruler.parentNode.style.height = RULER_H + 'px';
+  draw();
+}
+
+/* ---------------- 坐标尺 ---------------- */
+// 等间隔 1/2/5 步长；缩放改变的是步长与像素密度，时间轴始终线性
+function niceStep(rawStep){
+  const p = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const n = rawStep / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+function ticks(){
+  const step = niceStep(span() / Math.max(2, Math.floor(S.W / 88)));
+  const out = [];
+  for (let t = Math.ceil(S.t0 / step) * step; t <= S.t1 + 1e-9; t += step)
+    out.push(t);
+  return {step, list: out};
+}
+
+function drawRuler(tk){
+  const c = rctx, h = RULER_H;
+  c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  c.clearRect(0, 0, S.W, h);
+  c.fillStyle = css('--surface-1'); c.fillRect(0, 0, S.W, h);
+  c.font = '11px system-ui,-apple-system,"Segoe UI",sans-serif';
+  c.textBaseline = 'alphabetic';
+  c.strokeStyle = css('--axis'); c.lineWidth = 1;
+  c.fillStyle = css('--muted');
+  c.beginPath();
+  for (const t of tk.list){
+    const x = Math.round(t2x(t)) + .5;
+    c.moveTo(x, h - 6); c.lineTo(x, h);
+    const lbl = fmtT(t, tk.step).replace(' ms', '');
+    const w = c.measureText(lbl).width;
+    if (x + w / 2 < S.W - 2 && x - w / 2 > 20) c.fillText(lbl, x - w / 2, h - 9);
+  }
+  c.stroke();
+  // 单位 + 标记徽标
+  c.fillStyle = css('--muted');
+  c.fillText('ms', 2, h - 9);
+  for (const [t, col, tag] of [[S.mA, '--mk-a', 'A'], [S.mB, '--mk-b', 'B']]){
+    if (t === null) continue;
+    const x = t2x(t); if (x < -20 || x > S.W + 20) continue;
+    c.fillStyle = css(col);
+    c.fillRect(Math.round(x) - 7, 0, 14, 13);
+    c.fillStyle = '#fff'; c.fillText(tag, Math.round(x) - 3, 10);
+  }
+}
+
+/* ---------------- 波形 ---------------- */
+// 一行里可能叠两条道：主表（蓝/绿，带填充）和对比表（橙色虚线）。两条共用同一纵向标尺，
+// 否则幅度不同的两条画出来一样高，看不出差别。
+function drawSignal(c, s, top){
+  const yTop = top + PAD, yBot = top + S.laneH - PAD - 1;
+  const hgt = Math.max(2, yBot - yTop);
+  // 填充图基线锚在 0（数值全为正时），避免"抬高的底"造成幅度错觉
+  const lo = s.digital ? 0 : Math.min(0, s.min);
+  const hi = s.digital ? 1 : Math.max(s.max, lo + 1e-9);
+  const rng = hi - lo || 1;
+  const y = v => yBot - (v - lo) / rng * hgt;
+  const both = !!(s.a && s.b);
+
+  if (s.a) drawTrace(c, S.times, s.a.vals, y, yBot,
+                     s.digital ? '--wave' : '--wave-a',
+                     s.digital ? '--wave-fill' : '--wave-a-fill', null);
+  if (s.b) drawTrace(c, S.tB, s.b.vals, y, yBot,
+                     '--wave-b', both ? null : '--wave-b-fill', both ? [5, 3] : null);
+
+  // 模拟量：转变点数值标签（空间足够时）。只标主表那条，两条都标会糊在一起
+  const lbl = s.a ? {T: S.times, V: s.a.vals} : {T: S.tB, V: s.b.vals};
+  if (!s.digital && S.laneH >= 30){
+    const n = lbl.T.length;
+    let i0 = idxIn(lbl.T, S.t0); if (i0 < 0) i0 = 0;
+    let i1 = idxIn(lbl.T, S.t1); if (i1 < 0) i1 = 0;
+    i1 = Math.min(n - 1, i1 + 1);
+    c.fillStyle = css('--ink-2');
+    c.font = '10px system-ui,-apple-system,"Segoe UI",sans-serif';
+    let lastLbl = -1e9;
+    for (let i = i0; i <= i1; i++){
+      if (i > i0 && lbl.V[i] === lbl.V[i-1]) continue;
+      const x = t2x(lbl.T[i]); if (x < 0 || x > S.W - 24) continue;
+      if (x - lastLbl < 62) continue;
+      c.fillText(fmtV(lbl.V[i]), x + 3, y(lbl.V[i]) - 3);
+      lastLbl = x;
+    }
+  }
+}
+
+function drawTrace(c, T, V, y, yBot, strokeKey, fillKey, dash){
+  const n = T.length;
+  // 只绘制视窗内的采样（含左右各一个，保证边界连续）
+  let i0 = idxIn(T, S.t0); if (i0 < 0) i0 = 0;
+  let i1 = idxIn(T, S.t1); if (i1 < 0) i1 = 0;
+  i1 = Math.min(n - 1, i1 + 1);
+
+  const pts = [];                       // 阶梯折线（采样保持）
+  let px = t2x(T[i0]), py = y(V[i0]);
+  pts.push([Math.max(-1e5, px), py]);
+  for (let i = i0 + 1; i <= i1; i++){
+    const x = t2x(T[i]);
+    if (x - px < 0.35 && V[i] === V[i-1]) continue;   // 像素级抽稀
+    const ny = y(V[i]);
+    if (ny !== py){ pts.push([x, py]); pts.push([x, ny]); }
+    px = x; py = ny;
+  }
+  // 记录结束后不再外推：最后一段止于最后一个采样点
+  pts.push([i1 === n - 1 ? Math.min(S.W + 4, t2x(T[n-1])) : S.W + 4, py]);
+
+  // 填充
+  if (fillKey){
+    c.beginPath();
+    c.moveTo(pts[0][0], yBot);
+    for (const p of pts) c.lineTo(p[0], p[1]);
+    c.lineTo(pts[pts.length-1][0], yBot);
+    c.closePath();
+    c.fillStyle = css(fillKey);
+    c.fill();
+  }
+  // 描边
+  c.save();
+  if (dash) c.setLineDash(dash);
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.strokeStyle = css(strokeKey);
+  c.lineWidth = 1; c.lineJoin = 'miter'; c.lineCap = 'butt';
+  c.stroke();
+  c.restore();
+}
+
+function draw(){
+  if (!S.rows.length){
+    rctx.setTransform(S.dpr,0,0,S.dpr,0,0); rctx.clearRect(0,0,S.W,RULER_H);
+    wctx.setTransform(S.dpr,0,0,S.dpr,0,0); wctx.clearRect(0,0,S.W,Math.max(1,S.H));
+    updateStatus(niceStep(span() / 6)); return;
+  }
+  const tk = ticks();
+  drawRuler(tk);
+
+  const c = wctx;
+  c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  c.clearRect(0, 0, S.W, S.H);
+  c.fillStyle = css('--surface-1'); c.fillRect(0, 0, S.W, S.H);
+
+  const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
+  const r0 = Math.max(0, Math.floor(vTop / S.laneH) - 1);
+  const r1 = Math.min(S.rows.length - 1, Math.ceil(vBot / S.laneH));
+
+  // 竖网格（与坐标尺刻度对齐）
+  c.strokeStyle = css('--grid'); c.lineWidth = 1;
+  c.beginPath();
+  for (const t of tk.list){ const x = Math.round(t2x(t)) + .5; c.moveTo(x, vTop); c.lineTo(x, vBot); }
+  c.stroke();
+  // 行分隔线
+  c.beginPath();
+  for (let i = r0; i <= r1 + 1; i++){ const y = Math.round(i * S.laneH) + .5; c.moveTo(0, y); c.lineTo(S.W, y); }
+  c.stroke();
+
+  // A/B 区间底色
+  if (S.mA !== null && S.mB !== null){
+    const xa = t2x(Math.min(S.mA, S.mB)), xb = t2x(Math.max(S.mA, S.mB));
+    c.fillStyle = css('--band'); c.fillRect(xa, vTop, xb - xa, vBot - vTop);
+  }
+
+  for (let i = r0; i <= r1; i++){
+    const top = i * S.laneH;
+    if (i === S.hoverRow){ c.fillStyle = css('--hi'); c.fillRect(0, top, S.W, S.laneH); }
+    drawSignal(c, S.rows[i], top);
+  }
+
+  // 光标 / 标记
+  const line = (t, color, dash, w) => {
+    if (t === null) return;
+    const x = Math.round(t2x(t)) + (w === 2 ? 0 : .5);
+    if (x < 0 || x > S.W) return;
+    c.save(); c.setLineDash(dash); c.strokeStyle = css(color); c.lineWidth = w || 1;
+    c.beginPath(); c.moveTo(x, vTop); c.lineTo(x, vBot); c.stroke(); c.restore();
+  };
+  line(S.hover, '--hover', [3, 3], 1);
+  line(S.mA, '--mk-a', [], 2);
+  line(S.mB, '--mk-b', [], 2);
+
+  updateStatus(tk.step);
+  syncValues();
+}
+/* ---------------- 状态栏 / 光标取值 ---------------- */
+function updateStatus(step){
+  const fine = step === undefined ? undefined : step / 100;   // 读数比刻度精一档
+  $('sCur').textContent = S.hover === null ? '—' : fmtT(S.hover, fine);
+  $('sA').textContent   = S.mA === null ? '—' : fmtT(S.mA, fine);
+  $('sB').textContent   = S.mB === null ? '—' : fmtT(S.mB, fine);
+  if (S.mA !== null && S.mB !== null){
+    const d = Math.abs(S.mB - S.mA);
+    $('sD').textContent = fmtT(d, fine) + (d > 0 ? '   (' + (1000 / d).toFixed(2) + ' Hz)' : '');
+  } else $('sD').textContent = '—';
+  $('sWin').textContent = fmtT(S.t0, step) + ' … ' + fmtT(S.t1, step) +
+    '   跨度 ' + fmtT(span(), step);
+}
+
+function syncValues(){
+  const t = S.hover !== null ? S.hover : (S.mA !== null ? S.mA : null);
+  $('curLbl').textContent = t === null ? '值' : (S.B ? '主 / 对比' : '@光标');
+  const i = t === null ? -1 : idxAt(t);                               // 主表轴上的下标
+  const j = (t === null || !S.B) ? -1 : idxIn(S.tB, t);               // 对比表（已对齐）轴上的
+  const vTop = scroller.scrollTop, vBot = vTop + scroller.clientHeight;
+  const r0 = Math.max(0, Math.floor(vTop / S.laneH) - 1);
+  const r1 = Math.min(S.rows.length - 1, Math.ceil(vBot / S.laneH));
+  const kids = namesIn.children;
+  for (let r = r0; r <= r1; r++){
+    const el = kids[r]; if (!el) continue;
+    el.classList.toggle('hl', r === S.hoverRow);
+    el.querySelector('.val').textContent = valText(S.rows[r], i, j);
+  }
+}
+
+// 单表时就一个读数；两表时给「主 / 对比」，缺哪边写 —
+function valText(s, i, j){
+  const a = s.a && i >= 0 ? fmtV(s.a.vals[i]) : '—';
+  if (!S.B) return a;
+  return a + ' / ' + (s.b && j >= 0 ? fmtV(s.b.vals[j]) : '—');
+}
+
+/* ---------------- 视窗：缩放 / 平移 ---------------- */
+function minSpan(){ return Math.max((S.tMax - S.tMin) / 5e5, 1e-4); }
+function setWindow(t0, t1){
+  const full = S.tMax - S.tMin, mar = full * 0.02;
+  let sp = clamp(t1 - t0, minSpan(), full + 2 * mar);
+  let a = t0, b = t0 + sp;
+  const loLim = S.tMin - mar, hiLim = S.tMax + mar;
+  if (b - a >= hiLim - loLim){ a = loLim; b = hiLim; }
+  else { if (a < loLim){ b += loLim - a; a = loLim; } if (b > hiLim){ a -= b - hiLim; b = hiLim; } }
+  S.t0 = a; S.t1 = b; draw();
+}
+function zoomAt(anchorT, factor){
+  const a = clamp((anchorT - S.t0) / span(), 0, 1);
+  const sp = clamp(span() * factor, minSpan(), (S.tMax - S.tMin) * 1.04);
+  setWindow(anchorT - a * sp, anchorT - a * sp + sp);
+}
+function fitAll(){
+  const mar = (S.tMax - S.tMin) * 0.01;
+  setWindow(S.tMin - mar, S.tMax + mar);
+}
+function zoomCenter(f){ zoomAt(S.hover !== null ? S.hover : (S.t0 + S.t1) / 2, f); }
+
+/* ---------------- 交互 ---------------- */
+const relX = e => e.clientX - scroller.getBoundingClientRect().left;
+
+// 鼠标滚轮一格一格地跳（像素模式下是 100/120 这种整数大步，或干脆是行/页模式），触摸板则是
+// 连续的小步、常带小数、还会捎上横向分量。见过一次触摸板式的事件就记住：之后两指上下滑当滚动
+// 信号列表，缩放留给 Ctrl+滚轮和捏合手势（捏合本身就带 ctrlKey）。
+let padSeen = false;
+const looksLikePad = e => e.deltaMode === 0 &&
+  (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+
+function onWheel(e, forward){
+  if (!S.rows.length) return;
+  if (looksLikePad(e)) padSeen = true;
+
+  if (e.shiftKey){                      // Shift+滚轮 = 平移
+    e.preventDefault();
+    const d = (e.deltaY || e.deltaX) / 500 * span();
+    setWindow(S.t0 + d, S.t1 + d);
+    return;
+  }
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)){
+    e.preventDefault();
+    const d = e.deltaX / 500 * span();
+    setWindow(S.t0 + d, S.t1 + d);
+    return;
+  }
+  if (padSeen && !e.ctrlKey){           // 触摸板两指上下 = 滚列表
+    // 坐标尺和名字栏自己不滚，代波形区滚；波形区交给浏览器原生滚动
+    if (forward){ e.preventDefault(); scroller.scrollTop += e.deltaY; }
+    return;
+  }
+  e.preventDefault();                   // 顺带挡掉 Ctrl+滚轮的浏览器缩放
+  zoomAt(x2t(clamp(relX(e), 0, S.W)), Math.exp(e.deltaY * 0.0015));
+}
+scroller.addEventListener('wheel', e => onWheel(e, false), {passive:false});
+$('ruWrap').addEventListener('wheel', e => onWheel(e, true), {passive:false});
+namesEl.addEventListener('wheel', e => onWheel(e, true), {passive:false});
+
+let drag = null;
+function beginDrag(e){
+  if (!S.rows.length || e.button === 2) return;
+  drag = {x: e.clientX, t0: S.t0, t1: S.t1, moved: false, btn: e.button};
+}
+function moveDrag(e){
+  if (drag){
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 3) drag.moved = true;
+    if (drag.moved){
+      const dt = -dx / S.W * (drag.t1 - drag.t0);
+      document.body.style.cursor = 'grabbing';
+      setWindow(drag.t0 + dt, drag.t1 + dt);
+    }
+  }
+  if (!S.rows.length) return;
+  const x = relX(e);
+  S.hover = (x >= 0 && x <= S.W) ? x2t(x) : null;
+  const r = scroller.getBoundingClientRect();
+  const y = e.clientY - r.top + scroller.scrollTop;
+  S.hoverRow = (e.clientY >= r.top && e.clientY <= r.bottom) ? Math.floor(y / S.laneH) : -1;
+  if (S.hoverRow < 0 || S.hoverRow >= S.rows.length) S.hoverRow = -1;
+  if (!drag || !drag.moved) draw();
+}
+function endDrag(e){
+  document.body.style.cursor = '';
+  if (drag && !drag.moved && S.rows.length){
+    const x = relX(e);
+    if (x >= 0 && x <= S.W){ S.mA = x2t(x); draw(); }
+  }
+  drag = null;
+}
+for (const el of [scroller, $('ruWrap')]){
+  el.addEventListener('pointerdown', beginDrag);
+  el.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (!S.rows.length) return;
+    const x = relX(e); if (x >= 0 && x <= S.W){ S.mB = x2t(x); draw(); }
+  });
+  el.addEventListener('dblclick', () => fitAll());
+}
+window.addEventListener('pointermove', moveDrag);
+window.addEventListener('pointerup', endDrag);
+scroller.addEventListener('pointerleave', () => { S.hover = null; S.hoverRow = -1; if (!drag) draw(); });
+scroller.addEventListener('scroll', () => {
+  namesIn.style.transform = 'translateY(' + (-scroller.scrollTop) + 'px)';
+  draw();
+});
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')){
+    e.preventDefault(); togglePicker(); return;
+  }
+  if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
+  if (!S.rows.length) return;
+  const k = e.key, pan = d => setWindow(S.t0 + d * span(), S.t1 + d * span());
+  if (k === '+' || k === '=') zoomCenter(1/1.4);
+  else if (k === '-' || k === '_') zoomCenter(1.4);
+  else if (k === 'ArrowLeft')  pan(e.shiftKey ? -0.5 : -0.12);
+  else if (k === 'ArrowRight') pan(e.shiftKey ?  0.5 :  0.12);
+  else if (k === 'f' || k === 'F' || k === '0') fitAll();
+  else if (k === 'a' || k === 'A'){ if (S.hover !== null){ S.mA = S.hover; draw(); } }
+  else if (k === 'b' || k === 'B'){ if (S.hover !== null){ S.mB = S.hover; draw(); } }
+  else if (k === 'z' || k === 'Z'){                        // 缩放到 A–B
+    if (S.mA !== null && S.mB !== null && S.mA !== S.mB){
+      const a = Math.min(S.mA, S.mB), b = Math.max(S.mA, S.mB), m = (b - a) * 0.06;
+      setWindow(a - m, b + m);
+    }
+  }
+  else if (k === 'Escape'){ S.mA = S.mB = null; draw(); }
+  else return;
+  e.preventDefault();
+});
+/* ---------------- 工具栏 ---------------- */
+$('zin').onclick  = () => zoomCenter(1/1.6);
+$('zout').onclick = () => zoomCenter(1.6);
+$('fit').onclick  = () => fitAll();
+$('clr').onclick  = () => { S.mA = S.mB = null; draw(); };
+$('filter').oninput = () => { buildPicker(); rebuildRows(); };
+$('hideConst').onchange = rebuildRows;
+$('onlyDiff').onchange = rebuildRows;
+$('anchor').onchange = e => {          // 换锚点 -> 重新平移对比表，判定跟着重算
+  applyAlign(e.target.value);
+  buildPicker();
+  rebuildRows();
+};
+$('tolT').onchange = recheck;
+$('tolV').onchange = recheck;
+$('tolJ').onchange = recheck;
+$('laneH').oninput = e => {
+  S.laneH = +e.target.value;
+  for (const el of namesIn.children) el.style.height = S.laneH + 'px';
+  resize();
+};
+$('theme').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const dark = cur ? cur === 'dark'
+    : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark');
+  draw();
+};
+
+// 左栏宽度拖拽
+$('split').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const x0 = e.clientX, w0 = S.nameW;
+  const mv = ev => { S.nameW = clamp(w0 + ev.clientX - x0, 120, 560); resize(); };
+  const up = () => { window.removeEventListener('pointermove', mv);
+                     window.removeEventListener('pointerup', up); };
+  window.addEventListener('pointermove', mv);
+  window.addEventListener('pointerup', up);
+});
+
+/* ---------------- 文件 ---------------- */
+// CSV 浏览器自己就能读；BLF 是二进制，解码要 DBC，而 DBC 的路径浏览器读不到 —— 所以
+// 交回给起本页的 csv2wave.py：它按自己配的 DBC_SPECS 调 blf2csv.py，回传的宽表与命令行
+// 产物完全一样。没有服务（双击 HTML 打开的）就只能开 CSV。
+const SRV = window.CSV2WAVE || null;
+const NO_SRV = 'BLF 要由 csv2wave.py 解码，本页不是它起的服务提供的，只能开 CSV。\n\n'
+             + '双击 Utility\\WaveformViewer\\WaveformViewer.bat 打开本页，'
+             + '再点「打开 CSV/BLF」即可。';
+
+function busy(msg){
+  $('busyMsg').textContent = msg || '';
+  $('busy').classList.toggle('on', !!msg);
+}
+
+function readFile(f, sink){
+  if (!f) return;
+  if (/\.blf$/i.test(f.name)) return readBlf(f, sink);
+  const fr = new FileReader();
+  fr.onload = () => (sink || load)(String(fr.result), f.name);
+  fr.onerror = () => alert('读取文件失败');
+  fr.readAsText(f, 'utf-8');
+}
+
+// BLF -> 服务解码 -> 宽表 CSV 文本。表名仍显示 .blf，看的人认的是日志名不是产物名
+async function readBlf(f, sink){
+  if (!SRV){ alert(NO_SRV); return; }
+  busy('正在解码 ' + f.name + ' …');
+  try {
+    const res = await fetch('/api/blf', {
+      method: 'POST',
+      headers: {'X-Csv2Wave-Token': SRV.token,
+                'X-Blf-Name': encodeURIComponent(f.name),
+                'X-Blf-Mtime': String(f.lastModified),
+                'Content-Type': 'application/octet-stream'},
+      body: await f.arrayBuffer(),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+    (sink || load)(text, f.name);
+  } catch (e){
+    // 服务被 Ctrl+C 掉了也走这里，fetch 只会给一句 Failed to fetch
+    alert('解码 ' + f.name + ' 失败：\n\n' + (e && e.message ? e.message : e));
+  } finally {
+    busy('');
+  }
+}
+
+// 换主表不动对比表，加对比表不动主表：先后顺序随意，勾选状态也按信号名保留
+$('file').onchange  = e => { readFile(e.target.files[0]); e.target.value = ''; };
+$('fileB').onchange = e => { readFile(e.target.files[0], loadCompare); e.target.value = ''; };
+$('cmpX').onclick = () => dropCompare();
+if (!SRV && $('blfHint'))
+  $('blfHint').textContent = 'BLF 要由 csv2wave.py 起的服务解码 —— 本页不是，'
+                           + '双击 WaveformViewer.bat 打开的那个才行';
+
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); if (++dragDepth) $('drop').classList.add('on'); });
+window.addEventListener('dragover',  e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0){ dragDepth = 0; $('drop').classList.remove('on'); } });
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on');
+  readFile(e.dataTransfer.files[0]);
+});
+
+/* ---------------- 导出 PNG（当前视图） ---------------- */
+$('png').onclick = () => {
+  if (!S.rows.length) return;
+  const vTop = scroller.scrollTop;
+  const vh = Math.min(scroller.clientHeight, S.H - vTop);
+  const k = 2, NW = S.nameW;
+  const out = document.createElement('canvas');
+  out.width = (NW + S.W) * k; out.height = (RULER_H + vh) * k;
+  const c = out.getContext('2d');
+  c.scale(k, k);
+  c.fillStyle = css('--surface-1'); c.fillRect(0, 0, NW + S.W, RULER_H + vh);
+  c.drawImage(ruler, NW, 0, S.W, RULER_H);
+  c.drawImage(wave, 0, vTop * S.dpr, S.W * S.dpr, vh * S.dpr, NW, RULER_H, S.W, vh);
+  c.font = '12px system-ui,-apple-system,"Segoe UI",sans-serif';
+  c.textBaseline = 'middle';
+  const r0 = Math.floor(vTop / S.laneH), r1 = Math.min(S.rows.length - 1, Math.ceil((vTop + vh) / S.laneH) - 1);
+  for (let r = r0; r <= r1; r++){
+    const y = RULER_H + r * S.laneH - vTop;
+    c.strokeStyle = css('--grid'); c.beginPath();
+    c.moveTo(0, y + .5); c.lineTo(NW + S.W, y + .5); c.stroke();
+    const s = S.rows[r];
+    if (s.a){
+      c.fillStyle = css(s.digital ? '--wave' : '--wave-a');
+      c.fillRect(8, y + S.laneH / 2 - 4, 8, 8);
+    }
+    if (s.b){                                   // 两条道时并排两个色块，与行内一致
+      c.fillStyle = css('--wave-b');
+      c.fillRect(s.a ? 18 : 8, y + S.laneH / 2 - 4, 8, 8);
+    }
+    c.fillStyle = css('--ink-1');
+    const tx = s.a && s.b ? 32 : 22;
+    c.save(); c.beginPath(); c.rect(tx, y, NW - tx - 6, S.laneH); c.clip();
+    c.fillText(s.name, tx, y + S.laneH / 2); c.restore();
+  }
+  c.strokeStyle = css('--axis'); c.beginPath();
+  c.moveTo(NW + .5, 0); c.lineTo(NW + .5, RULER_H + vh); c.stroke();
+  out.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'waveform_' + Math.round(S.t0) + '-' + Math.round(S.t1) + 'ms.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+};
+
+/* ---------------- 启动 ---------------- */
+new ResizeObserver(() => { if (S.rows.length) resize(); }).observe(scroller);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw());
+window.addEventListener('resize', () => { if (S.rows.length) resize(); });
+</script>
+</body>
+</html>
